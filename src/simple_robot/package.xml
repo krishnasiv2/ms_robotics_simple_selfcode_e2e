@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>simple_robot</name>
+  <version>0.1.0</version>
+  <description>A simulated differential-drive robot with a simple obstacle avoidance controller.</description>
+  <maintainer email="maintainer@example.com">Simple Robot Maintainer</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

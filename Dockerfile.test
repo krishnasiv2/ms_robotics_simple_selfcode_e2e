@@ -1,0 +1,9 @@
+FROM ros:jazzy-ros-base-noble
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    python3-colcon-common-extensions \
+    ros-jazzy-ament-cmake-gtest \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp/work
