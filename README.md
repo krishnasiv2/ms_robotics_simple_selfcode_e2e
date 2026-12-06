@@ -38,7 +38,8 @@ network (see below).
 
 ## Prepare the Ubuntu 24.04 server
 
-Follow [PROJECT_GUIDE.md](PROJECT_GUIDE.md) for the full ROS 2 Jazzy / Gazebo
+Use the existing Ubuntu server via `ssh azureuser@130.131.248.86`. Follow
+[PROJECT_GUIDE.md](PROJECT_GUIDE.md) for the full ROS 2 Jazzy / Gazebo
 Harmonic, Docker, Ollama, copy, and build steps, and
 [REMOTE_DESKTOP_SETUP.md](REMOTE_DESKTOP_SETUP.md) to view Gazebo.
 Copy this project to a **new** server directory, without overwriting the
@@ -46,6 +47,20 @@ reference project or remote edits. Install Docker Engine and Ollama separately,
 and install a coding model supported by your hardware. Start Ollama and confirm
 the selected model appears in `ollama list`. The server also needs Python 3.
 Do not expose the Ollama API or Docker daemon to the public network.
+
+### 3. Copy the application from Windows
+
+Open a **local PowerShell** terminal at this project's root directory. Create a
+new workspace on the existing Ubuntu server, then copy the application files:
+
+```powershell
+ssh azureuser@130.131.248.86 'mkdir -p ~/simple_robot_selfcode_ws'
+scp -r .\src .\tests .\.github .\.gitignore .\.dockerignore .\improve.py .\Dockerfile.test .\README.md .\PROJECT_GUIDE.md .\REMOTE_DESKTOP_SETUP.md azureuser@130.131.248.86:~/simple_robot_selfcode_ws/
+```
+
+Enter your SSH password when prompted. This copies the current local source and
+workflow files, including uncommitted changes. It does not copy `runs/` or
+overwrite the reference project's `~/simple_robot_ws` workspace.
 
 Build the test image once (requires network access to download the base image
 and Ubuntu packages):
@@ -64,20 +79,42 @@ shared or sensitive host.
 
 ## Generate, build, and test candidates
 
-Replace `YOUR_LOCAL_CODING_MODEL` with the exact installed Ollama model name:
+**Shortcut:** [AUTOMATION.md](AUTOMATION.md) runs the steps below, plus Gazebo
+trials, comparison, and adoption, with one command each:
+`./robot.sh generate`, `build`, `trial baseline`, `trial candidate`, `compare`,
+and `adopt`. The manual commands follow.
+
+In one remote SSH terminal that can run `docker run --rm hello-world`
+(otherwise run `newgrp docker` first), with Gazebo stopped:
 
 ```bash
-python3 improve.py --model YOUR_LOCAL_CODING_MODEL \
-  --goal "Reduce oscillation when choosing a turn while preserving stop behavior"
+cd ~/simple_robot_selfcode_ws
+set -o pipefail
+MODEL=qwen2.5-coder:1.5b
+python3 -u improve.py --model "$MODEL" --attempts 3 \
+  --goal "Reduce left/right oscillation when obstacles are nearly symmetric, while keeping stop behavior on missing readings" \
+  2>&1 | tee "generation-$(date +%Y%m%d-%H%M%S).log"
 ```
+
+`qwen2.5-coder:1.5b` suits an 8 GB CPU-only VM. On a 16 GB or larger CPU-only
+VM, use `MODEL=qwen2.5-coder:7b` and add `--model-timeout 1800`; with a GPU, the
+7B model works with the default timeout. See
+[PROJECT_GUIDE.md](PROJECT_GUIDE.md#c-ollama-and-a-local-coding-model) section 2C
+for model choice, and [section 5](PROJECT_GUIDE.md#5-generate-candidates) for the
+run steps and monitoring.
 
 The generated files and build log are saved under `runs/<run-id>/attempt-N/`.
 The original controller is not modified. A nonzero exit means no candidate
 passed or the model/container failed. Check `test.log` for each failed build;
 [PROJECT_GUIDE.md](PROJECT_GUIDE.md#6-why-might-generation-fail) lists common
 error messages. Use `--attempts 1` through `--attempts 5` to change the retry
-limit, and `--ollama-url` for a model on another private-network computer.
-Each model request may take up to 10 minutes and each container test up to
+limit, `--model-timeout` (60-3600 seconds, default 600) to wait longer for a
+slow CPU-only model, and `--ollama-url` for a model on another private-network
+computer. Before calling the model, `improve.py` checks that Docker and the
+test image are usable. It removes a Markdown fence wrapped around a whole file,
+and rejects a reply that cannot compile (for example, tests in the header)
+before building it.
+Each model request may take up to `--model-timeout` and each container test up to
 5 minutes.
 
 Run the workflow's own Python tests without Ollama or Docker:
@@ -85,6 +122,21 @@ Run the workflow's own Python tests without Ollama or Docker:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## GitHub CI
+
+[ros2-ci.yml](.github/workflows/ros2-ci.yml) runs on every push, pull request,
+or manual **Run workflow** in the repository's **Actions** tab. Its three jobs:
+
+| Job | What it checks |
+| --- | --- |
+| Jazzy build and tests | Builds `simple_robot` and runs its C++ unit tests with ROS 2 Jazzy |
+| Candidate workflow tests | Runs the `improve.py` Python tests (no model or Docker) |
+| Candidate test container | Builds `Dockerfile.test` and passes the baseline controller plus a known-good generated test through the same restricted container that `improve.py` uses |
+
+CI does not run a model, generate candidates, launch Gazebo, connect to your
+server, or deploy anything. Passing CI does not prove the robot moves correctly.
+To require passing checks before merging, add a GitHub branch rule or ruleset.
 
 ## Review and simulate
 
@@ -96,15 +148,28 @@ baseline intact, as shown in
 [PROJECT_GUIDE.md](PROJECT_GUIDE.md#7-review-and-simulate-a-candidate):
 
 ```bash
+cd ~/simple_robot_selfcode_ws
+ATTEMPT=$(grep -h 'Build and tests passed:' "$(ls -t generation-*.log | head -n 1)" | sed 's/.*passed: //')
+echo "Passing candidate: ${ATTEMPT:-none}"
 mkdir -p ~/candidate_ws
-rm -rf ~/candidate_ws/src ~/candidate_ws/build ~/candidate_ws/install
-cp -R ~/simple_robot_selfcode_ws/runs/<run-id>/attempt-N/src ~/candidate_ws/
+rm -rf ~/candidate_ws/src ~/candidate_ws/build ~/candidate_ws/install ~/candidate_ws/log
+cp -R "$ATTEMPT/src" ~/candidate_ws/
 cd ~/candidate_ws
 source /opt/ros/jazzy/setup.bash
 colcon build --packages-select simple_robot
 source install/setup.bash
 colcon test --packages-select simple_robot --event-handlers console_direct+
 colcon test-result --verbose
+```
+
+Continue only if a passing candidate was found and the build and tests succeed.
+Then launch it from a fresh terminal inside the remote desktop (section 7,
+step 3 of the guide):
+
+```bash
+cd ~/candidate_ws
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
 ros2 launch simple_robot simulation.launch.py
 ```
 
@@ -167,13 +232,17 @@ and safety review. At minimum, that should include:
 
 | Check | Status |
 | --- | --- |
-| Python workflow tests (`tests/test_improve.py`, 8 tests: model response parsing, private/public model URLs, staging without changing the baseline, retry with feedback, Docker start failure) | Passed on Windows with mocked Ollama and Docker |
+| Python workflow tests (`tests/test_improve.py`, 16 tests: model response parsing, private/public model URLs, staging without changing the baseline, retry from the approved header with failure feedback, Docker preflight and permission errors, fence removal, rejecting mixed-up candidates, model timeout) | Passed on Windows with mocked Ollama and Docker |
 | Public model address rejected (`--ollama-url http://8.8.8.8:11434`) | Verified: exits with an error before any request |
 | Baseline ROS 2 C++ build and tests in this copy | Not yet run here; the code is copied unchanged from the reference project |
-| Docker candidate build/test (`Dockerfile.test`) | Not yet run; Docker was unavailable during development |
+| Docker candidate build/test (`Dockerfile.test`) | Not yet run; Docker was unavailable during development. The CI "Candidate test container" job runs it on GitHub |
 | Generation with a real Ollama model | Not yet run |
 | Gazebo simulation of baseline or candidates | Not yet run |
 | Robot or edge hardware (amd64/arm64) | Not tested |
+| `trial_metrics.py` tests (`tests/test_trial_metrics.py`, 9 tests: metrics, CSV parsing, verdicts, comparison) | Passed on Windows and on Ubuntu 20.04 (WSL) |
+| `robot.sh` lint and tests (`tests/test_robot_sh.py`, 11 tests: result, review, rejection, next step, usage errors, `stop-sim`, trial refusal during a running simulation, per-resource locks, messages while a generation runs, automatic clean-up of leftover processes holding a lock) | ShellCheck clean; tests passed with bash 5.0 on Ubuntu 20.04 (WSL) using simulated runs |
+| `robot.sh` with ROS 2, Docker, Ollama, and Gazebo (`generate`, `build`, `trial`, `adopt`) | Not yet run on the Ubuntu 24.04 VM |
+| `sync_to_vm.ps1` and `tools/sync_apply.sh` | Packing tested on Windows; applying tested in WSL Ubuntu (first sync, repeat sync keeping results and `robot.conf`, refusal for an adopted controller, `-Force`, refusal during a generation); not yet run against the VM over SSH |
 
 Run the setup and checks in [PROJECT_GUIDE.md](PROJECT_GUIDE.md) on the Ubuntu
 server to complete validation before relying on the workflow.

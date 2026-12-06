@@ -1,0 +1,110 @@
+name: ROS 2 CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Jazzy build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up ROS 2 Jazzy
+        uses: ros-tooling/setup-ros@0.7.15
+        with:
+          required-ros-distributions: jazzy
+
+      - name: Install package dependencies
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+
+      - name: Build C++ package and tests
+        id: build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --packages-select simple_robot \
+            --cmake-args -DBUILD_TESTING=ON \
+            --event-handlers console_direct+
+
+      - name: Run unit tests
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          colcon test --packages-select simple_robot \
+            --event-handlers console_direct+
+
+      - name: Report test results and fail on test failures
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test-result --verbose
+
+  workflow-tests:
+    name: Candidate workflow tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck -x robot.sh tools/sync_apply.sh
+
+      - name: Run improve.py, trial_metrics.py, and robot.sh tests
+        run: python3 -m unittest discover -s tests -v
+
+  candidate-container:
+    name: Candidate test container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build candidate test image
+        run: docker build -f Dockerfile.test -t simple-robot-test:jazzy .
+
+      # Runs the baseline header plus a known-good generated test through the
+      # same restricted container that improve.py uses. No model is involved.
+      - name: Test baseline in restricted container
+        run: |
+          python3 - <<'EOF'
+          import sys
+          import improve
+
+          attempt = improve.ROOT / "runs" / "ci-smoke"
+          attempt.mkdir(parents=True)
+          generated_test = """#include <gtest/gtest.h>
+          #include <sensor_msgs/msg/laser_scan.hpp>
+          #include "simple_robot/obstacle_avoidance.hpp"
+
+          TEST(Generated, StopsOnEmptyScan)
+          {
+            EXPECT_EQ(simple_robot::choose_motion(sensor_msgs::msg::LaserScan{}),
+                      simple_robot::Motion::stop);
+          }
+          """
+          improve.stage_candidate(attempt, {
+              "header": (improve.ROOT / improve.HEADER).read_text(encoding="utf-8"),
+              "test": generated_test,
+          })
+          passed, log = improve.test_candidate(attempt)
+          print(log)
+          sys.exit(0 if passed else "Baseline failed in the candidate test container")
+          EOF

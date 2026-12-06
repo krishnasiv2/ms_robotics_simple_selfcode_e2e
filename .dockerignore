@@ -1,0 +1,2 @@
+# Dockerfile.test copies no project files, so send an empty build context.
+*

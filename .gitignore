@@ -4,3 +4,7 @@ runs/
 build/
 install/
 log/
+.robot/
+observations/
+adoptions/
+generation-*.log

@@ -10,7 +10,7 @@ These instructions target Ubuntu 24.04. Installation requires sudo permission.
 Enter passwords only at interactive prompts. If a password was previously
 shared, rotate it before continuing.
 
-Replace `<user>@<server>` with your SSH username and server address. If you
+Use your existing SSH connection, `azureuser@130.131.248.86`. If you
 reuse the server from `ms_robotics_simple_e2e` and its remote desktop already
 works, skip to [step 2](#2-create-a-secure-ssh-tunnel-from-windows).
 
@@ -19,7 +19,7 @@ works, skip to [step 2](#2-create-a-secure-ssh-tunnel-from-windows).
 In local PowerShell:
 
 ```powershell
-ssh <user>@<server>
+ssh azureuser@130.131.248.86
 ```
 
 In the remote SSH terminal:
@@ -53,14 +53,26 @@ and service startup succeed.
 
 ## 2. Create a secure SSH tunnel from Windows
 
+The tunnel lets Windows Remote Desktop reach xrdp on the server through your
+existing encrypted SSH connection. It maps your PC's local
+`127.0.0.1:13389` to the server's `127.0.0.1:3389`:
+
+```text
+Windows mstsc -> 127.0.0.1:13389 -> SSH tunnel -> server 127.0.0.1:3389 (xrdp)
+```
+
 Open a new local PowerShell terminal:
 
 ```powershell
-ssh -N -L 127.0.0.1:13389:127.0.0.1:3389 -o ExitOnForwardFailure=yes <user>@<server>
+ssh -N -L 127.0.0.1:13389:127.0.0.1:3389 -o ExitOnForwardFailure=yes azureuser@130.131.248.86
 ```
 
-Enter your SSH password and keep this terminal open. No output after
-authentication is normal. If SSH returns to the PowerShell prompt or reports
+`-L` creates the local-to-remote port forward, `-N` opens no remote shell,
+and `ExitOnForwardFailure=yes` makes SSH exit if it cannot establish the
+forward. Keep this terminal open while using the remote desktop.
+
+Enter your SSH password. No output after authentication is normal. If SSH
+returns to the PowerShell prompt or reports
 an error, the tunnel is not running; resolve that error before continuing.
 
 In a second local PowerShell terminal, check the forwarded port:
@@ -77,6 +89,9 @@ Do not open port 3389 in a cloud network security group or the server firewall.
 The tunnel uses existing SSH access. Keep SSH restricted to trusted client
 addresses. Do not expose ROS DDS, Gazebo transport, the Ollama API (port
 11434), or the Docker daemon publicly.
+
+This tunnel is only for the remote desktop. SSH terminal commands and Docker
+or Ollama running on the server do not need it.
 
 ## 3. Connect using Windows Remote Desktop
 
@@ -169,7 +184,7 @@ Gazebo's terminal errors if the GUI or lidar still fails.
    separate SSH session:
 
    ```powershell
-   ssh <user>@<server>
+   ssh azureuser@130.131.248.86
    ```
 
 3. In that remote SSH terminal, check xrdp:
